@@ -1,0 +1,16 @@
+*.iml
+.gradle
+/local.properties
+/.idea/
+.DS_Store
+/build
+/.kotlin
+/captures
+.externalNativeBuild
+.cxx
+server/.venv/
+server/data/
+__pycache__/
+.pytest_cache/
+keystore.properties
+*.jks

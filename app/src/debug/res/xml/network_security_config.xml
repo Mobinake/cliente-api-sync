@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Solo para debug: permite tráfico HTTP claro hacia el servidor FastAPI en 10.0.2.2 o red LAN
+     porque domain-config no soporta rangos de IP locales. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
