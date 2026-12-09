@@ -1,6 +1,6 @@
 # Cliente API Sync — MedVet
 
-Cliente **Android nativo** (Kotlin + Jetpack Compose) para registrar **notas de atención de pacientes** en una clínica veterinaria. El proyecto es el tercero del laboratorio `apps-android` y su objetivo es ejercitar una arquitectura **offline-first** real: la app es útil sin red y sincroniza contra un backend **FastAPI** local cuando la conexión vuelve.
+Cliente **Android nativo** (Kotlin + Jetpack Compose) para registrar **notas de atención de pacientes** en una clínica veterinaria.
 
 Qué hace la app hoy:
 
