@@ -5,6 +5,7 @@ import app.cash.turbine.test
 import com.tufdora.clienteapisync.MainDispatcherRule
 import com.tufdora.clienteapisync.data.FakeAuthRepository
 import com.tufdora.clienteapisync.data.FakeSessionStore
+import com.tufdora.clienteapisync.data.FakeSyncScheduler
 import com.tufdora.clienteapisync.data.network.NetworkResult
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -25,10 +26,12 @@ class LoginViewModelTest {
         savedStateHandle: SavedStateHandle = SavedStateHandle(),
         sessionStore: FakeSessionStore = FakeSessionStore(initialBaseUrl = "http://192.168.1.50:8000/"),
         authRepository: FakeAuthRepository = FakeAuthRepository(),
+        syncScheduler: FakeSyncScheduler = FakeSyncScheduler(),
     ): LoginViewModel = LoginViewModel(
         savedStateHandle = savedStateHandle,
         sessionStore = sessionStore,
         authRepository = authRepository,
+        syncScheduler = syncScheduler,
     )
 
     @Test

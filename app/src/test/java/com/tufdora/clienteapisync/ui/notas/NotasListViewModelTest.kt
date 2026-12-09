@@ -6,6 +6,7 @@ import com.tufdora.clienteapisync.MainDispatcherRule
 import com.tufdora.clienteapisync.data.FakeAuthRepository
 import com.tufdora.clienteapisync.data.FakeNotasRepository
 import com.tufdora.clienteapisync.data.FakeSessionStore
+import com.tufdora.clienteapisync.data.FakeSyncScheduler
 import com.tufdora.clienteapisync.data.network.NetworkResult
 import com.tufdora.clienteapisync.data.notas.NotasRepository
 import com.tufdora.clienteapisync.data.notas.RefreshResult
@@ -39,10 +40,12 @@ class NotasListViewModelTest {
         ),
         notasRepository: NotasRepository = FakeNotasRepository(),
         authRepository: FakeAuthRepository = FakeAuthRepository(),
+        syncScheduler: FakeSyncScheduler = FakeSyncScheduler(),
     ): NotasListViewModel = NotasListViewModel(
         sessionStore = sessionStore,
         notasRepository = notasRepository,
         authRepository = authRepository,
+        syncScheduler = syncScheduler,
     )
 
     @Test
@@ -186,6 +189,7 @@ class NotasListViewModelTest {
             sessionStore = store,
             notasRepository = repo,
             authRepository = FakeAuthRepository(),
+            syncScheduler = FakeSyncScheduler(),
         )
 
         vm.uiState.test {
@@ -193,6 +197,34 @@ class NotasListViewModelTest {
             assertTrue(state.notas.isEmpty())
             assertEquals(0, repo.observeCalls)
         }
+    }
+
+    @Test
+    fun `failed nota without pending does not enqueue sync`() = runTest {
+        val failed = nota(id = "n-1", fecha = "2026-12-01").copy(syncStatus = SyncStatus.FAILED)
+        val scheduler = FakeSyncScheduler()
+        createViewModel(
+            notasRepository = FakeNotasRepository(initialNotas = listOf(failed)),
+            syncScheduler = scheduler,
+        )
+
+        advanceUntilIdle()
+
+        assertEquals(0, scheduler.enqueueCount)
+    }
+
+    @Test
+    fun `pending nota enqueues sync`() = runTest {
+        val pending = nota(id = "n-1", fecha = "2026-12-01").copy(syncStatus = SyncStatus.PENDING)
+        val scheduler = FakeSyncScheduler()
+        createViewModel(
+            notasRepository = FakeNotasRepository(initialNotas = listOf(pending)),
+            syncScheduler = scheduler,
+        )
+
+        advanceUntilIdle()
+
+        assertEquals(1, scheduler.enqueueCount)
     }
 }
 
@@ -237,6 +269,25 @@ private class GatedNotasRepository : NotasRepository {
     fun release(result: RefreshResult) {
         gate.complete(result)
     }
+
+    override suspend fun getNotaById(id: String): Nota? = null
+
+    override suspend fun createNotaOffline(
+        paciente: String,
+        contenido: String,
+        fechaAtencion: String,
+        estado: EstadoNota,
+    ): Nota = throw NotImplementedError("createNotaOffline no soportado en GatedNotasRepository")
+
+    override suspend fun updateNotaOffline(
+        id: String,
+        paciente: String,
+        contenido: String,
+        fechaAtencion: String,
+        estado: EstadoNota,
+    ): Nota? = null
+
+    override suspend fun retryFailedNota(id: String) = Unit
 }
 
 private class CountingNotasRepository(
@@ -254,4 +305,23 @@ private class CountingNotasRepository(
     }
 
     override suspend fun refresh(): RefreshResult = RefreshResult.Offline
+
+    override suspend fun getNotaById(id: String): Nota? = notasFlow.value.firstOrNull { it.id == id }
+
+    override suspend fun createNotaOffline(
+        paciente: String,
+        contenido: String,
+        fechaAtencion: String,
+        estado: EstadoNota,
+    ): Nota = throw NotImplementedError("createNotaOffline no soportado en CountingNotasRepository")
+
+    override suspend fun updateNotaOffline(
+        id: String,
+        paciente: String,
+        contenido: String,
+        fechaAtencion: String,
+        estado: EstadoNota,
+    ): Nota? = null
+
+    override suspend fun retryFailedNota(id: String) = Unit
 }

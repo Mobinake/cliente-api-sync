@@ -8,7 +8,9 @@ import com.tufdora.clienteapisync.data.network.NetworkResult
 import com.tufdora.clienteapisync.data.notas.NotasRepository
 import com.tufdora.clienteapisync.data.notas.RefreshResult
 import com.tufdora.clienteapisync.data.session.SessionStore
+import com.tufdora.clienteapisync.data.sync.SyncScheduler
 import com.tufdora.clienteapisync.model.Nota
+import com.tufdora.clienteapisync.model.SyncStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -51,6 +54,7 @@ class NotasListViewModel @Inject constructor(
     private val sessionStore: SessionStore,
     private val notasRepository: NotasRepository,
     private val authRepository: AuthRepository,
+    private val syncScheduler: SyncScheduler,
 ) : ViewModel() {
 
     private val isRefreshingFlow = MutableStateFlow(false)
@@ -89,6 +93,24 @@ class NotasListViewModel @Inject constructor(
 
     init {
         refresh()
+        enqueueSyncIfPending()
+    }
+
+    fun retryFailed(id: String) {
+        viewModelScope.launch {
+            notasRepository.retryFailedNota(id)
+            refresh()
+        }
+    }
+
+    private fun enqueueSyncIfPending() {
+        viewModelScope.launch {
+            val session = sessionStore.session.first() ?: return@launch
+            val hayPendientes = notasRepository.observeNotas(session.username)
+                .first()
+                .any { it.syncStatus == SyncStatus.PENDING }
+            if (hayPendientes) syncScheduler.enqueueSync()
+        }
     }
 
     fun refresh() {

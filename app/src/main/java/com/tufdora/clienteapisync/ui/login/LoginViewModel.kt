@@ -8,6 +8,7 @@ import com.tufdora.clienteapisync.data.auth.AuthRepository
 import com.tufdora.clienteapisync.data.network.BaseUrlNormalizer
 import com.tufdora.clienteapisync.data.network.NetworkResult
 import com.tufdora.clienteapisync.data.session.SessionStore
+import com.tufdora.clienteapisync.data.sync.SyncScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -37,6 +38,7 @@ class LoginViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
     private val sessionStore: SessionStore,
     private val authRepository: AuthRepository,
+    private val syncScheduler: SyncScheduler,
 ) : ViewModel() {
 
     private val hadSavedBaseUrl = savedStateHandle.contains(KEY_BASE_URL)
@@ -123,7 +125,10 @@ class LoginViewModel @Inject constructor(
             )
             loadingFlow.value = false
             when (result) {
-                is NetworkResult.Success -> passwordFlow.value = ""
+                is NetworkResult.Success -> {
+                    passwordFlow.value = ""
+                    syncScheduler.enqueueSync()
+                }
                 NetworkResult.Unauthorized -> errorFlow.value = "Usuario o contraseña incorrectos"
                 is NetworkResult.NetworkError -> errorFlow.value = "No se pudo conectar al servidor"
                 is NetworkResult.HttpError -> errorFlow.value = "Error del servidor (${result.code})"
