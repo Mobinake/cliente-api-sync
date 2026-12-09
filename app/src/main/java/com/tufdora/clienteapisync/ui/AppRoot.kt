@@ -12,12 +12,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import com.tufdora.clienteapisync.ui.home.HomeRoute
 import com.tufdora.clienteapisync.ui.login.LoginRoute
+import com.tufdora.clienteapisync.ui.notas.NotasListRoute
 import kotlinx.serialization.Serializable
 
 @Serializable
-data object HomeRoute
+data object NotasListRoute
 
 /**
  * Gate de autenticación raíz fuera del [NavHost] para evitar fugas en el back stack.
@@ -47,10 +47,10 @@ private fun MainNavHost(username: String) {
     val navController = rememberNavController()
     NavHost(
         navController = navController,
-        startDestination = HomeRoute,
+        startDestination = NotasListRoute,
     ) {
-        composable<HomeRoute> {
-            HomeRoute(username = username)
+        composable<NotasListRoute> {
+            NotasListRoute(username = username)
         }
     }
 }

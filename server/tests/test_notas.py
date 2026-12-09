@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import uuid
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app.cli import create_user
+from app.cli import SEED_NOTA_IDS, create_user, seed_notas
+from app.db import connect
 from tests.conftest import login_token
 
 
@@ -176,3 +178,34 @@ def test_user_isolation(client: TestClient, db_path: str) -> None:
         headers={"Authorization": f"Bearer {token_vet2}"},
     )
     assert vet2_patch.status_code == 404
+
+
+def test_seed_notas_is_idempotent(db_path: str) -> None:
+    assert seed_notas(db_path=db_path) == 3
+
+    with connect(Path(db_path)) as conn:
+        rows = conn.execute(
+            """
+            SELECT n.id, n.estado
+            FROM notas n
+            JOIN users u ON u.id = n.user_id
+            WHERE u.username = ?
+            """,
+            ("demo",),
+        ).fetchall()
+    assert {row["id"] for row in rows} == set(SEED_NOTA_IDS)
+    assert {row["estado"] for row in rows} == {"ABIERTA", "CERRADA"}
+
+    assert seed_notas(db_path=db_path) == 0
+
+    with connect(Path(db_path)) as conn:
+        total = conn.execute(
+            """
+            SELECT COUNT(*)
+            FROM notas n
+            JOIN users u ON u.id = n.user_id
+            WHERE u.username = ?
+            """,
+            ("demo",),
+        ).fetchone()[0]
+    assert total == 3
