@@ -2,13 +2,13 @@
 
 Proyecto 3 del laboratorio Android Nativo (`apps-android`): cliente **Android nativo** en Kotlin + Jetpack Compose con arquitectura **Offline-First**, conectado a un backend **FastAPI** local de prueba bajo el dominio **MedVet (notas de atención de pacientes)**.
 
-> **Estado actual:** Bloque 1 — servidor FastAPI, autenticación por token cifrado con Android Keystore y cliente HTTP Retrofit/OkHttp.
+> **Estado actual:** Bloques 1 y 2 — servidor FastAPI, autenticación por token cifrado con Android Keystore, cliente HTTP Retrofit/OkHttp y **Room como Single Source of Truth** con listado offline-first (Pull-to-Refresh, protección de notas pendientes).
 
 ---
 
 ## Estructura del repositorio
 
-- `app/`: aplicación Android (`com.tufdora.clienteapisync`) con Jetpack Compose, Hilt + KSP, Preferences DataStore, Android Keystore (`AES/GCM/NoPadding`) y Retrofit 3 + OkHttp 5 + `kotlinx.serialization`.
+- `app/`: aplicación Android (`com.tufdora.clienteapisync`) con Jetpack Compose, Hilt + KSP, Preferences DataStore, Android Keystore (`AES/GCM/NoPadding`), Retrofit 3 + OkHttp 5 + `kotlinx.serialization` y **Room 2.8.5** (base `cliente_api_sync.db`, esquema versionado en `app/schemas/`).
 - `server/`: API REST mínima en **FastAPI + SQLite (`sqlite3`)** para desarrollo y pruebas locales.
 
 ---
@@ -32,7 +32,10 @@ python3 -m venv .venv
 cd server
 .venv/bin/python -m app.cli revoke-tokens
 .venv/bin/python -m app.cli create-user vet2 clave5678
+.venv/bin/python -m app.cli seed-notas --username demo
 ```
+
+`seed-notas` inserta 3 notas veterinarias de ejemplo con UUIDs fijos para el usuario indicado (por defecto `demo`) y es idempotente: al repetirlo no duplica ni sobrescribe nada.
 
 ### Tests del servidor
 
@@ -66,7 +69,7 @@ JAVA_HOME=/home/tufdora/Descargas/android-studio/jbr ./gradlew :app:assembleDebu
 
 ## Roadmap de bloques
 
-- **Bloque 1 (actual):** Servidor FastAPI (`/health`, `/auth/*`, `/notas`), almacenamiento seguro de token con Android Keystore + DataStore, interceptores OkHttp (`BaseUrl`, `Auth`, `Unauthorized`), `LoginScreen` y gate de autenticación.
-- **Bloque 2:** Room como *Single Source of Truth* (`NotaEntity` con UUID, `syncStatus` y `remoteUpdatedAt`), refresh con *upsert* que preserva pendientes locales, `PullToRefreshBox` y estados de red.
+- **Bloque 1 (completado):** Servidor FastAPI (`/health`, `/auth/*`, `/notas`), almacenamiento seguro de token con Android Keystore + DataStore, interceptores OkHttp (`BaseUrl`, `Auth`, `Unauthorized`), `LoginScreen` y gate de autenticación.
+- **Bloque 2 (completado):** Room como *Single Source of Truth* (`NotaEntity` con UUID, `syncStatus` y `remoteUpdatedAt`), refresh con *upsert* que preserva pendientes locales, `PullToRefreshBox`, banner de sincronización y `seed-notas` en el servidor.
 - **Bloque 3:** Alta/edición offline con cola de sincronización y `SyncWorker` (`WorkManager` + `@HiltWorker`, restricción `NetworkType.CONNECTED`, backoff exponencial) sobre un `NotasSyncer` testeable.
 - **Bloque 4:** Firma `release`, R8/ProGuard activo, variante `lanRelease` para pruebas de R8 contra el servidor local y documentación final.
