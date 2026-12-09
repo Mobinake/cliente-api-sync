@@ -18,12 +18,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +57,8 @@ import com.tufdora.clienteapisync.ui.theme.ClienteApiSyncTheme
 @Composable
 fun NotasListRoute(
     username: String,
+    onCreateNota: () -> Unit,
+    onEditNota: (String) -> Unit,
     viewModel: NotasListViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -72,6 +76,9 @@ fun NotasListRoute(
         onRefresh = viewModel::refresh,
         onVerifySession = viewModel::verifySession,
         onLogout = viewModel::logout,
+        onCreateNota = onCreateNota,
+        onEditNota = onEditNota,
+        onRetry = viewModel::retryFailed,
         snackbarHostState = snackbarHostState,
     )
 }
@@ -84,6 +91,9 @@ fun NotasListScreen(
     onRefresh: () -> Unit,
     onVerifySession: () -> Unit,
     onLogout: () -> Unit,
+    onCreateNota: () -> Unit,
+    onEditNota: (String) -> Unit,
+    onRetry: (String) -> Unit,
     modifier: Modifier = Modifier,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
@@ -131,6 +141,18 @@ fun NotasListScreen(
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = onCreateNota,
+                icon = {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = null,
+                    )
+                },
+                text = { Text("Nueva nota") },
+            )
+        },
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -153,14 +175,23 @@ fun NotasListScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            top = 16.dp,
+                            end = 16.dp,
+                            bottom = 88.dp,
+                        ),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         items(
                             items = state.notas,
                             key = { it.id },
                         ) { nota ->
-                            NotaCard(nota = nota)
+                            NotaCard(
+                                nota = nota,
+                                onClick = { onEditNota(nota.id) },
+                                onRetry = { onRetry(nota.id) },
+                            )
                         }
                     }
                 }
@@ -236,9 +267,14 @@ private fun SyncBanner(
 @Composable
 private fun NotaCard(
     nota: Nota,
+    onClick: () -> Unit,
+    onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Card(modifier = modifier.fillMaxWidth()) {
+    Card(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+    ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -271,6 +307,11 @@ private fun NotaCard(
                 status = nota.syncStatus,
                 lastSyncError = nota.lastSyncError,
             )
+            if (nota.syncStatus == SyncStatus.FAILED) {
+                TextButton(onClick = onRetry) {
+                    Text("Reintentar")
+                }
+            }
         }
     }
 }
@@ -395,6 +436,17 @@ private fun NotasListScreenPreview() {
                         localUpdatedAt = 1_770_207_000_000L,
                         lastSyncError = null,
                     ),
+                    Nota(
+                        id = "nota-3",
+                        paciente = "Toby",
+                        contenido = "Revisión de oído derecho.",
+                        fechaAtencion = "2026-02-05",
+                        estado = EstadoNota.ABIERTA,
+                        syncStatus = SyncStatus.FAILED,
+                        remoteUpdatedAt = null,
+                        localUpdatedAt = 1_770_293_400_000L,
+                        lastSyncError = "Sin conexión con el servidor",
+                    ),
                 ),
                 baseUrl = "http://10.0.2.2:8000/",
                 syncState = SyncBannerState.OfflineCached,
@@ -403,6 +455,9 @@ private fun NotasListScreenPreview() {
             onRefresh = {},
             onVerifySession = {},
             onLogout = {},
+            onCreateNota = {},
+            onEditNota = {},
+            onRetry = {},
         )
     }
 }
@@ -421,6 +476,9 @@ private fun NotasListScreenEmptyPreview() {
             onRefresh = {},
             onVerifySession = {},
             onLogout = {},
+            onCreateNota = {},
+            onEditNota = {},
+            onRetry = {},
         )
     }
 }

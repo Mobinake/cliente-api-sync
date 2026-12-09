@@ -7,10 +7,14 @@ import com.tufdora.clienteapisync.data.network.NetworkResult
 import com.tufdora.clienteapisync.data.network.NotasApi
 import com.tufdora.clienteapisync.data.network.safeApiCall
 import com.tufdora.clienteapisync.data.session.SessionStore
+import com.tufdora.clienteapisync.data.sync.SyncScheduler
+import com.tufdora.clienteapisync.model.EstadoNota
 import com.tufdora.clienteapisync.model.Nota
+import com.tufdora.clienteapisync.model.SyncStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -28,6 +32,25 @@ interface NotasRepository {
     fun observeNotas(ownerUsername: String): Flow<List<Nota>>
 
     suspend fun refresh(): RefreshResult
+
+    suspend fun getNotaById(id: String): Nota?
+
+    suspend fun createNotaOffline(
+        paciente: String,
+        contenido: String,
+        fechaAtencion: String,
+        estado: EstadoNota,
+    ): Nota
+
+    suspend fun updateNotaOffline(
+        id: String,
+        paciente: String,
+        contenido: String,
+        fechaAtencion: String,
+        estado: EstadoNota,
+    ): Nota?
+
+    suspend fun retryFailedNota(id: String)
 }
 
 /**
@@ -39,6 +62,7 @@ class OfflineFirstNotasRepository @Inject constructor(
     private val notasApi: NotasApi,
     private val sessionStore: SessionStore,
     private val transactionRunner: TransactionRunner,
+    private val syncScheduler: SyncScheduler,
 ) : NotasRepository {
 
     override fun observeNotas(ownerUsername: String): Flow<List<Nota>> =
@@ -68,6 +92,70 @@ class OfflineFirstNotasRepository @Inject constructor(
             NetworkResult.Unauthorized -> RefreshResult.Unauthorized
             is NetworkResult.HttpError -> RefreshResult.Error("Error del servidor (${result.code})")
             is NetworkResult.UnexpectedError -> RefreshResult.Error("Error inesperado al sincronizar")
+        }
+    }
+
+    override suspend fun getNotaById(id: String): Nota? {
+        val ownerUsername = sessionStore.session.first()?.username ?: return null
+        return notaDao.getById(id, ownerUsername)?.toDomain()
+    }
+
+    override suspend fun createNotaOffline(
+        paciente: String,
+        contenido: String,
+        fechaAtencion: String,
+        estado: EstadoNota,
+    ): Nota {
+        val ownerUsername = sessionStore.session.first()?.username
+            ?: throw IllegalStateException("Sin sesión activa")
+
+        val entity = NotaEntity(
+            id = UUID.randomUUID().toString(),
+            ownerUsername = ownerUsername,
+            paciente = paciente,
+            contenido = contenido,
+            fechaAtencion = fechaAtencion,
+            estado = estado.name,
+            syncStatus = SyncStatus.PENDING.name,
+            remoteUpdatedAt = null,
+            localUpdatedAt = System.currentTimeMillis(),
+            lastSyncError = null,
+        )
+        notaDao.upsert(entity)
+        syncScheduler.enqueueSync()
+        return entity.toDomain()
+    }
+
+    override suspend fun updateNotaOffline(
+        id: String,
+        paciente: String,
+        contenido: String,
+        fechaAtencion: String,
+        estado: EstadoNota,
+    ): Nota? {
+        val ownerUsername = sessionStore.session.first()?.username ?: return null
+        val existing = notaDao.getById(id, ownerUsername) ?: return null
+
+        val updated = existing.copy(
+            paciente = paciente,
+            contenido = contenido,
+            fechaAtencion = fechaAtencion,
+            estado = estado.name,
+            syncStatus = SyncStatus.PENDING.name,
+            localUpdatedAt = System.currentTimeMillis(),
+            lastSyncError = null,
+        )
+        notaDao.upsert(updated)
+        syncScheduler.enqueueSync()
+        return updated.toDomain()
+    }
+
+    override suspend fun retryFailedNota(id: String) {
+        val ownerUsername = sessionStore.session.first()?.username ?: return
+        val existing = notaDao.getById(id, ownerUsername) ?: return
+        if (existing.syncStatus == SyncStatus.FAILED.name) {
+            notaDao.markPending(id, ownerUsername, System.currentTimeMillis())
+            syncScheduler.enqueueSync()
         }
     }
 }

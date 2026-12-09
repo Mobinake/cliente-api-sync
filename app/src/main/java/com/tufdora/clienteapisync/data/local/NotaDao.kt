@@ -48,4 +48,49 @@ interface NotaDao {
 
     @Query("DELETE FROM notas WHERE owner_username = :ownerUsername AND sync_status = 'SYNCED'")
     suspend fun deleteAllSynced(ownerUsername: String)
+
+    @Query(
+        """
+        SELECT * FROM notas
+        WHERE owner_username = :ownerUsername AND sync_status = 'PENDING'
+        ORDER BY local_updated_at ASC
+        """,
+    )
+    suspend fun getPendingByOwner(ownerUsername: String): List<NotaEntity>
+
+    @Query(
+        """
+        UPDATE notas
+        SET sync_status = 'SYNCED',
+            remote_updated_at = :remoteUpdatedAt,
+            last_sync_error = NULL
+        WHERE id = :id
+          AND owner_username = :ownerUsername
+          AND local_updated_at = :expectedLocalUpdatedAt
+        """,
+    )
+    suspend fun markSynced(
+        id: String,
+        ownerUsername: String,
+        expectedLocalUpdatedAt: Long,
+        remoteUpdatedAt: String,
+    ): Int
+
+    @Query(
+        """
+        UPDATE notas
+        SET sync_status = 'FAILED', last_sync_error = :error
+        WHERE id = :id AND owner_username = :ownerUsername
+        """,
+    )
+    suspend fun markFailed(id: String, ownerUsername: String, error: String)
+
+    @Query(
+        """
+        UPDATE notas
+        SET sync_status = 'PENDING', last_sync_error = NULL, local_updated_at = :localUpdatedAt
+        WHERE id = :id AND owner_username = :ownerUsername
+        """,
+    )
+    suspend fun markPending(id: String, ownerUsername: String, localUpdatedAt: Long)
 }

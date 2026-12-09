@@ -3,10 +3,13 @@ package com.tufdora.clienteapisync.data.notas
 import com.tufdora.clienteapisync.data.FakeNotaDao
 import com.tufdora.clienteapisync.data.FakeNotasApi
 import com.tufdora.clienteapisync.data.FakeSessionStore
+import com.tufdora.clienteapisync.data.FakeSyncScheduler
 import com.tufdora.clienteapisync.data.ImmediateTransactionRunner
 import com.tufdora.clienteapisync.data.local.NotaEntity
 import com.tufdora.clienteapisync.data.network.NotaDto
 import com.tufdora.clienteapisync.data.session.Session
+import com.tufdora.clienteapisync.data.sync.SyncScheduler
+import com.tufdora.clienteapisync.model.EstadoNota
 import com.tufdora.clienteapisync.model.SyncStatus
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -14,10 +17,12 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import retrofit2.HttpException
 import retrofit2.Response
 import java.io.IOException
+import java.util.UUID
 
 class OfflineFirstNotasRepositoryTest {
 
@@ -26,11 +31,14 @@ class OfflineFirstNotasRepositoryTest {
     private fun newRepository(
         dao: FakeNotaDao,
         api: FakeNotasApi,
+        syncScheduler: SyncScheduler = FakeSyncScheduler(),
+        session: Session? = Session(token = "t", username = owner),
     ): NotasRepository = OfflineFirstNotasRepository(
         notaDao = dao,
         notasApi = api,
-        sessionStore = FakeSessionStore(initialSession = Session(token = "t", username = owner)),
+        sessionStore = FakeSessionStore(initialSession = session),
         transactionRunner = ImmediateTransactionRunner(),
+        syncScheduler = syncScheduler,
     )
 
     private fun dto(
@@ -209,5 +217,193 @@ class OfflineFirstNotasRepositoryTest {
         dao.deleteAllSynced("demo")
         assertEquals(setOf("n-propia-pendiente", "n-ajena"), dao.snapshot().map { it.id }.toSet())
         assertEquals(listOf("n-ajena"), repo.observeNotas("otro").first().map { it.id })
+    }
+
+    @Test
+    fun `createNotaOffline persiste una fila PENDING con id UUID y encola sync`() = runTest {
+        val dao = FakeNotaDao()
+        val scheduler = FakeSyncScheduler()
+        val repo = newRepository(dao, FakeNotasApi(), syncScheduler = scheduler)
+
+        val nota = repo.createNotaOffline(
+            paciente = "paciente-nueva",
+            contenido = "contenido nuevo",
+            fechaAtencion = "2026-02-03",
+            estado = EstadoNota.CERRADA,
+        )
+
+        assertEquals(nota.id, UUID.fromString(nota.id).toString())
+        assertEquals("paciente-nueva", nota.paciente)
+        assertEquals("contenido nuevo", nota.contenido)
+        assertEquals("2026-02-03", nota.fechaAtencion)
+        assertEquals(EstadoNota.CERRADA, nota.estado)
+        assertEquals(SyncStatus.PENDING, nota.syncStatus)
+        assertNull(nota.remoteUpdatedAt)
+        assertNull(nota.lastSyncError)
+
+        val row = dao.snapshot().single()
+        assertEquals(nota.id, row.id)
+        assertEquals(owner, row.ownerUsername)
+        assertEquals("PENDING", row.syncStatus)
+        assertNull(row.remoteUpdatedAt)
+        assertNull(row.lastSyncError)
+        assertTrue(row.localUpdatedAt > 0L)
+        assertEquals("paciente-nueva", row.paciente)
+        assertEquals(1, dao.upsertCalls)
+        assertEquals(1, scheduler.enqueueCount)
+    }
+
+    @Test
+    fun `updateNotaOffline preserva remoteUpdatedAt y pasa la fila a PENDING`() = runTest {
+        val dao = FakeNotaDao()
+        val scheduler = FakeSyncScheduler()
+        dao.seed(
+            entity(
+                "n-a",
+                syncStatus = "FAILED",
+                remoteUpdatedAt = "2026-01-01T05:00:00Z",
+                localUpdatedAt = 10L,
+                lastSyncError = "boom",
+            ),
+        )
+        val repo = newRepository(dao, FakeNotasApi(), syncScheduler = scheduler)
+
+        val updated = repo.updateNotaOffline(
+            id = "n-a",
+            paciente = "paciente-editado",
+            contenido = "contenido editado",
+            fechaAtencion = "2026-02-10",
+            estado = EstadoNota.CERRADA,
+        ) ?: error("updateNotaOffline devolvió null para una nota existente")
+
+        assertEquals("n-a", updated.id)
+        assertEquals("2026-01-01T05:00:00Z", updated.remoteUpdatedAt)
+        assertEquals(SyncStatus.PENDING, updated.syncStatus)
+        assertNull(updated.lastSyncError)
+        assertTrue(updated.localUpdatedAt >= 10L)
+        assertEquals("paciente-editado", updated.paciente)
+        assertEquals("contenido editado", updated.contenido)
+        assertEquals("2026-02-10", updated.fechaAtencion)
+        assertEquals(EstadoNota.CERRADA, updated.estado)
+
+        val row = dao.snapshot().single()
+        assertEquals("2026-01-01T05:00:00Z", row.remoteUpdatedAt)
+        assertEquals("PENDING", row.syncStatus)
+        assertNull(row.lastSyncError)
+        assertTrue(row.localUpdatedAt >= 10L)
+        assertEquals("contenido editado", row.contenido)
+        assertEquals(1, scheduler.enqueueCount)
+    }
+
+    @Test
+    fun `updateNotaOffline devuelve null si el id no existe`() = runTest {
+        val dao = FakeNotaDao()
+        val scheduler = FakeSyncScheduler()
+        val repo = newRepository(dao, FakeNotasApi(), syncScheduler = scheduler)
+
+        assertNull(
+            repo.updateNotaOffline(
+                id = "n-fantasma",
+                paciente = "p",
+                contenido = "c",
+                fechaAtencion = "2026-01-01",
+                estado = EstadoNota.ABIERTA,
+            ),
+        )
+
+        assertTrue(dao.snapshot().isEmpty())
+        assertEquals(0, scheduler.enqueueCount)
+    }
+
+    @Test
+    fun `retryFailedNota pasa FAILED a PENDING y encola sync`() = runTest {
+        val dao = FakeNotaDao()
+        val scheduler = FakeSyncScheduler()
+        dao.seed(
+            entity(
+                "n-a",
+                syncStatus = "FAILED",
+                remoteUpdatedAt = null,
+                localUpdatedAt = 10L,
+                lastSyncError = "boom",
+            ),
+        )
+        val repo = newRepository(dao, FakeNotasApi(), syncScheduler = scheduler)
+
+        repo.retryFailedNota("n-a")
+
+        val row = dao.snapshot().single()
+        assertEquals("PENDING", row.syncStatus)
+        assertNull(row.lastSyncError)
+        assertEquals(1, dao.markPendingCalls)
+        assertEquals(1, scheduler.enqueueCount)
+    }
+
+    @Test
+    fun `retryFailedNota sobre SYNCED no cambia nada ni encola`() = runTest {
+        val dao = FakeNotaDao()
+        val scheduler = FakeSyncScheduler()
+        dao.seed(entity("n-a", localUpdatedAt = 10L))
+        val repo = newRepository(dao, FakeNotasApi(), syncScheduler = scheduler)
+
+        repo.retryFailedNota("n-a")
+
+        val row = dao.snapshot().single()
+        assertEquals("SYNCED", row.syncStatus)
+        assertEquals("2026-01-01T00:00:00Z", row.remoteUpdatedAt)
+        assertEquals(10L, row.localUpdatedAt)
+        assertNull(row.lastSyncError)
+        assertEquals(0, dao.markPendingCalls)
+        assertEquals(0, scheduler.enqueueCount)
+    }
+
+    @Test
+    fun `sin sesion createNotaOffline lanza IllegalStateException`() = runTest {
+        val dao = FakeNotaDao()
+        val scheduler = FakeSyncScheduler()
+        val repo = newRepository(dao, FakeNotasApi(), syncScheduler = scheduler, session = null)
+
+        try {
+            repo.createNotaOffline(
+                paciente = "p",
+                contenido = "c",
+                fechaAtencion = "2026-01-01",
+                estado = EstadoNota.ABIERTA,
+            )
+            fail("createNotaOffline debía lanzar IllegalStateException sin sesión")
+        } catch (_: IllegalStateException) {
+        }
+
+        assertTrue(dao.snapshot().isEmpty())
+        assertEquals(0, scheduler.enqueueCount)
+    }
+
+    @Test
+    fun `sin sesion updateNotaOffline y retryFailedNota no tocan la fila ni encolan`() = runTest {
+        val dao = FakeNotaDao()
+        val scheduler = FakeSyncScheduler()
+        dao.seed(
+            entity("n-a", syncStatus = "FAILED", remoteUpdatedAt = null, lastSyncError = "boom"),
+            entity("n-b"),
+        )
+        val repo = newRepository(dao, FakeNotasApi(), syncScheduler = scheduler, session = null)
+
+        assertNull(
+            repo.updateNotaOffline(
+                id = "n-a",
+                paciente = "p",
+                contenido = "c",
+                fechaAtencion = "2026-01-01",
+                estado = EstadoNota.ABIERTA,
+            ),
+        )
+        repo.retryFailedNota("n-a")
+
+        val rows = dao.snapshot().associateBy { it.id }
+        assertEquals("FAILED", rows.getValue("n-a").syncStatus)
+        assertEquals("boom", rows.getValue("n-a").lastSyncError)
+        assertEquals("SYNCED", rows.getValue("n-b").syncStatus)
+        assertEquals(0, dao.markPendingCalls)
+        assertEquals(0, scheduler.enqueueCount)
     }
 }

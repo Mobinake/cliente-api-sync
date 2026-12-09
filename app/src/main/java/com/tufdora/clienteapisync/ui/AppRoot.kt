@@ -13,11 +13,15 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.tufdora.clienteapisync.ui.login.LoginRoute
+import com.tufdora.clienteapisync.ui.notaform.NotaFormRoute as NotaFormRouteScreen
 import com.tufdora.clienteapisync.ui.notas.NotasListRoute
 import kotlinx.serialization.Serializable
 
 @Serializable
 data object NotasListRoute
+
+@Serializable
+data class NotaFormRoute(val notaId: String = "")
 
 /**
  * Gate de autenticación raíz fuera del [NavHost] para evitar fugas en el back stack.
@@ -50,7 +54,16 @@ private fun MainNavHost(username: String) {
         startDestination = NotasListRoute,
     ) {
         composable<NotasListRoute> {
-            NotasListRoute(username = username)
+            NotasListRoute(
+                username = username,
+                onCreateNota = { navController.navigate(NotaFormRoute()) },
+                onEditNota = { id -> navController.navigate(NotaFormRoute(notaId = id)) },
+            )
+        }
+        composable<NotaFormRoute> {
+            NotaFormRouteScreen(
+                onDone = { navController.popBackStack() },
+            )
         }
     }
 }
