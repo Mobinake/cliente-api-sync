@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -6,6 +8,16 @@ plugins {
     alias(libs.plugins.hilt.android)
     alias(libs.plugins.androidx.room)
 }
+
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { load(it) }
+    }
+}
+val keystoreKeys = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+val hasReleaseKeystore = keystorePropertiesFile.exists() &&
+    keystoreKeys.all { !keystoreProperties.getProperty(it).isNullOrBlank() }
 
 android {
     namespace = "com.tufdora.clienteapisync"
@@ -23,6 +35,17 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
@@ -30,7 +53,23 @@ android {
             buildConfigField("String", "DEFAULT_BASE_URL", "\"http://10.0.2.2:8000/\"")
         }
         release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "src/main/keepRules/rules.keep",
+            )
             buildConfigField("String", "DEFAULT_BASE_URL", "\"https://api.example.com/\"")
+            if (hasReleaseKeystore) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+        create("lanRelease") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".lanrelease"
+            versionNameSuffix = "-lanrelease"
+            matchingFallbacks += listOf("release")
+            buildConfigField("String", "DEFAULT_BASE_URL", "\"http://10.0.2.2:8000/\"")
         }
     }
     compileOptions {
@@ -42,6 +81,22 @@ android {
         buildConfig = true
     }
 }
+
+val checkReleaseSigning = tasks.register("checkReleaseSigning") {
+    val keysCompletas = provider { hasReleaseKeystore }
+    doLast {
+        if (!keysCompletas.get()) {
+            throw GradleException(
+                "Falta una firma de release válida: copiá keystore.properties.example a keystore.properties " +
+                    "(o a la raíz del proyecto) y completá storeFile, storePassword, keyAlias y keyPassword.",
+            )
+        }
+    }
+}
+
+tasks.matching {
+    it.name in setOf("packageRelease", "packageLanRelease", "bundleRelease", "bundleLanRelease")
+}.configureEach { dependsOn(checkReleaseSigning) }
 
 room {
     schemaDirectory("$projectDir/schemas")
